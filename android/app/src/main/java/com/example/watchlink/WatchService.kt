@@ -66,7 +66,7 @@ class WatchService : Service() {
             push()
         }
 
-        fun setStatus(s: String) {
+        fun updateStatus(s: String) {
             status = s
             push()
         }
@@ -139,7 +139,7 @@ class WatchService : Service() {
         closeGatt()
         try { unregisterReceiver(bondReceiver) } catch (_: Exception) {}
         instance = null
-        setStatus("Остановлено")
+        updateStatus("Остановлено")
         super.onDestroy()
     }
 
@@ -149,13 +149,13 @@ class WatchService : Service() {
         if (stopped) return
         val ad = adapter
         if (ad == null || !ad.isEnabled) {
-            setStatus("Bluetooth выключен")
+            updateStatus("Bluetooth выключен")
             handler.postDelayed({ begin() }, 5000)
             return
         }
         val addr = prefs.getString("addr", null)
         if (addr != null) {
-            setStatus("Подключаюсь к iPhone…")
+            updateStatus("Подключаюсь к iPhone…")
             connect(ad.getRemoteDevice(addr), true)
         } else {
             startScan()
@@ -170,7 +170,7 @@ class WatchService : Service() {
         }
         if (scanning) return
         scanning = true
-        setStatus("Ищу iPhone… (откройте WatchLink на iPhone)")
+        updateStatus("Ищу iPhone… (откройте WatchLink на iPhone)")
         scanner.startScan(null, ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
     }
@@ -264,7 +264,7 @@ class WatchService : Service() {
                     addLog("Сопряжение выполнено")
                     handler.postDelayed({ closeGatt(); begin() }, 800)
                 }
-                BluetoothDevice.BOND_NONE -> setStatus("Сопряжение отклонено")
+                BluetoothDevice.BOND_NONE -> updateStatus("Сопряжение отклонено")
             }
         }
     }
@@ -275,7 +275,7 @@ class WatchService : Service() {
 
         override fun onConnectionStateChange(g: BluetoothGatt, st: Int, newState: Int) {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                setStatus("Подключено, настраиваю…")
+                updateStatus("Подключено, настраиваю…")
                 handler.postDelayed({
                     if (gatt === g && !g.requestMtu(185)) g.discoverServices()
                 }, 600)
@@ -283,7 +283,7 @@ class WatchService : Service() {
                 handler.post {
                     if (gatt === g) {
                         closeGatt()
-                        setStatus("Связь потеряна, переподключаюсь…")
+                        updateStatus("Связь потеряна, переподключаюсь…")
                         if (!stopped) handler.postDelayed({ begin() }, 3000)
                     }
                 }
@@ -303,12 +303,12 @@ class WatchService : Service() {
             toPhoneChar = uart?.getCharacteristic(UART_WATCH_TO_PHONE)
 
             if (ancs == null && g.device.bondState == BluetoothDevice.BOND_NONE) {
-                setStatus("Подтвердите сопряжение на iPhone и на часах")
+                updateStatus("Подтвердите сопряжение на iPhone и на часах")
                 g.device.createBond()
                 return
             }
             if (ancs == null && uart == null) {
-                setStatus("На iPhone нет нужных сервисов")
+                updateStatus("На iPhone нет нужных сервисов")
                 return
             }
 
@@ -325,7 +325,7 @@ class WatchService : Service() {
             if (st == 5 || st == 15) { // недостаточно аутентификации/шифрования
                 synchronized(ops) { ops.clear(); busy = false }
                 if (g.device.bondState == BluetoothDevice.BOND_NONE) {
-                    setStatus("Подтвердите сопряжение на iPhone и на часах")
+                    updateStatus("Подтвердите сопряжение на iPhone и на часах")
                     g.device.createBond()
                 }
                 return
@@ -386,7 +386,7 @@ class WatchService : Service() {
     }
 
     private fun refreshStatus() {
-        setStatus("Связь установлена" + if (phoneBattery.isNotEmpty()) " · iPhone $phoneBattery%" else "")
+        updateStatus("Связь установлена" + if (phoneBattery.isNotEmpty()) " · iPhone $phoneBattery%" else "")
     }
 
     private fun batteryTick() {
