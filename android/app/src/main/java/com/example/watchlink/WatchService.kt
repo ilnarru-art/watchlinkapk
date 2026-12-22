@@ -41,7 +41,7 @@ class WatchService : Service() {
     companion object {
         val ANCS: UUID = UUID.fromString("7905F431-B5CE-4E99-A40F-4B1E122D00D0")
         val ANCS_NS: UUID = UUID.fromString("9FBF120D-6301-42D9-8C58-25E699A21DBD") // Notification Source
-        val ANCS_CP: UUID = UUID.fromString("69D1D8F3-45E1-49A8-9821-9BBDFDAA6C47") // Control Point
+        val ANCS_CP: UUID = UUID.fromString("69D1D8F3-45E1-49A8-9821-9BBDFDAAD9D9") // Control Point
         val ANCS_DS: UUID = UUID.fromString("22EAC6E9-24D6-4BB5-BE44-B36ACE7C7BFB") // Data Source
 
         val UART: UUID = UUID.fromString("6E400001-B5A3-F393-E0A9-E50E24DCCA9E")
