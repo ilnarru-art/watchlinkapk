@@ -75,7 +75,7 @@ class WatchService : Service() {
         @Volatile var nowPlaying: String = ""
         var mediaListener: ((String) -> Unit)? = null
 
-        fun setNowPlaying(s: String) {
+        fun updateNowPlaying(s: String) {
             nowPlaying = s
             mediaListener?.invoke(s)
         }
@@ -707,7 +707,7 @@ class WatchService : Service() {
             playing = value.substringBefore(",") == "1" // "состояние,скорость,позиция"
         }
         val title = if (trackArtist.isNotEmpty() && trackTitle.isNotEmpty()) "$trackArtist — $trackTitle" else trackTitle
-        setNowPlaying(if (title.isEmpty()) "" else (if (playing) "Играет: " else "Пауза: ") + title)
+        updateNowPlaying(if (title.isEmpty()) "" else (if (playing) "Играет: " else "Пауза: ") + title)
         if (!stopped) {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             nm.notify(1, fgNotification())
