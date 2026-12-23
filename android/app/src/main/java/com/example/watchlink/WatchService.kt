@@ -169,6 +169,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
+        addLog("Версия приложения: v5 (одно подключение, таймаут 20 с)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -259,10 +260,26 @@ class WatchService : Service() {
             }
             if (isAncsSolicitation(result.scanRecord?.bytes) || name == "WatchLink") {
                 handler.post {
+                    // Реклама приходит много раз подряд — подключаемся только по первому результату,
+                    // иначе второе подключение обрывает первое и всё заканчивается ошибкой 133.
+                    if (!scanning) return@post
                     stopScan()
                     prefs.edit().putString("addr", result.device.address).apply()
                     addLog("Найден iPhone ${result.device.address}")
-                    connect(result.device, false)
+                    val myAttempt = ++attemptId
+                    // небольшая пауза после остановки поиска — так надёжнее на этой прошивке
+                    handler.postDelayed({
+                        if (stopped || myAttempt != attemptId) return@postDelayed
+                        connect(result.device, false)
+                        // если за 20 секунд связи нет — не ждём системный таймаут, ищем заново
+                        handler.postDelayed({
+                            if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
+                                addLog("Нет соединения за 20 с — ищу заново")
+                                closeGatt("нет соединения")
+                                startScan()
+                            }
+                        }, 20_000)
+                    }, 400)
                 }
             }
         }
