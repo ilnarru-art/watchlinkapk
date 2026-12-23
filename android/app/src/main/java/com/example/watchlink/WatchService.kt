@@ -118,6 +118,8 @@ class WatchService : Service() {
     private var linkUp = false      // соединение на уровне GATT установлено
     private var attemptId = 0       // номер попытки подключения (для таймеров)
     private var failStreak = 0      // сколько попыток подряд не дали соединения
+    private var readyAt = 0L        // когда связь стала «Готово»
+    private var quickDrops = 0      // сколько раз подряд связь рвалась сразу после настройки
     private var mtuPayload = 20
     private var phoneBattery = ""
     private var nsCount = 0   // событий от ANCS (Notification Source)
@@ -170,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v6 (автоперезапуск Bluetooth)")
+        addLog("Версия приложения: v7 (автоперезапуск Bluetooth)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -216,6 +218,18 @@ class WatchService : Service() {
         } else {
             startScan()
         }
+    }
+
+    /** Пара «сломана»: забываем её на часах. На iPhone её надо забыть вручную. */
+    private fun resetPair(addr: String) {
+        addLog("Связь рвётся сразу после настройки — сбрасываю пару на часах")
+        try {
+            val dev = adapter?.getRemoteDevice(addr)
+            dev?.javaClass?.getMethod("removeBond")?.invoke(dev)
+        } catch (_: Exception) {}
+        prefs.edit().remove("addr").apply()
+        updateStatus("Сброшена пара. На iPhone: Настройки → Bluetooth → WatchLink → Забыть, потом подтвердите пару")
+        handler.postDelayed({ if (!stopped) begin() }, 8000)
     }
 
     /** Несколько неудач подряд — на дешёвых часах застревает Bluetooth: выключаем и включаем его сами. */
@@ -413,7 +427,18 @@ class WatchService : Service() {
                 linkUp = false
                 handler.post {
                     if (gatt === g) {
+                        // Связь рвётся почти сразу после настройки — признак «сломанной пары»
+                        // (одна сторона забыла ключи). Два раза подряд — сбрасываем пару на часах.
+                        val quick = readyAt > 0 && System.currentTimeMillis() - readyAt < 10_000
+                        readyAt = 0
+                        if (quick) quickDrops++ else quickDrops = 0
+                        val addrNow = g.device.address
                         closeGatt()
+                        if (quickDrops >= 2) {
+                            quickDrops = 0
+                            resetPair(addrNow)
+                            return@post
+                        }
                         updateStatus("Связь потеряна, переподключаюсь…")
                         if (!stopped) handler.postDelayed({ begin() }, 3000)
                     }
@@ -602,6 +627,7 @@ class WatchService : Service() {
 
     private fun onReady() {
         ready = true
+        readyAt = System.currentTimeMillis()
         refreshStatus()
         addLog("Готово")
         batteryTick()
