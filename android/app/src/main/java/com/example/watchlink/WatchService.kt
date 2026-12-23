@@ -172,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v7 (автоперезапуск Bluetooth)")
+        addLog("Версия приложения: v8 (автоперезапуск Bluetooth)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -349,8 +349,18 @@ class WatchService : Service() {
         closeGatt("новое подключение")
         synchronized(ops) { ops.clear(); busy = false }
         ready = false
-        gatt = device.connectGatt(this, auto, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        // Новое подключение — не раньше чем через ~1,2 с после закрытия старого: иначе Bluetooth
+        // «склеивает» их, и связь через секунду рвётся с кодом 22.
+        val token = ++connectToken
+        val wait = (1200 - (System.currentTimeMillis() - lastCloseAt)).coerceIn(0L, 1200L)
+        handler.postDelayed({
+            if (stopped || token != connectToken) return@postDelayed
+            gatt = device.connectGatt(this, auto, gattCallback, BluetoothDevice.TRANSPORT_LE)
+        }, wait)
     }
+
+    private var connectToken = 0
+    private var lastCloseAt = 0L
 
     private fun closeGatt(why: String = "") {
         if (why.isNotEmpty() && gatt != null) addLog("Закрываю связь: $why")
@@ -361,9 +371,12 @@ class WatchService : Service() {
         linkUp = false
         amsRc = null
         amsEu = null
-        gatt?.let {
-            try { it.disconnect() } catch (_: Exception) {}
-            try { it.close() } catch (_: Exception) {}
+        connectToken++ // отменяет отложенное подключение, если оно ещё не началось
+        gatt?.let { old ->
+            try { old.disconnect() } catch (_: Exception) {}
+            // close() сразу после disconnect() оставляет связь «в подвешенном состоянии» — закрываем чуть позже
+            handler.postDelayed({ try { old.close() } catch (_: Exception) {} }, 700)
+            lastCloseAt = System.currentTimeMillis()
         }
         gatt = null
         ancsService = null
@@ -409,8 +422,7 @@ class WatchService : Service() {
             addLog(if (newState == BluetoothProfile.STATE_CONNECTED) "Соединение: статус $st"
                    else "Разрыв: статус $st (8=таймаут, 19=iPhone, 22=часы, 133=ошибка)")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
-                linkUp = true
-                failStreak = 0
+                handler.post { if (gatt === g) { linkUp = true; failStreak = 0 } }
                 updateStatus("Подключено, настраиваю…")
                 handler.postDelayed({
                     if (gatt === g) {
@@ -424,14 +436,15 @@ class WatchService : Service() {
                     }
                 }, 600)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
-                linkUp = false
                 handler.post {
                     if (gatt === g) {
+                        linkUp = false
                         // Связь рвётся почти сразу после настройки — признак «сломанной пары»
                         // (одна сторона забыла ключи). Два раза подряд — сбрасываем пару на часах.
-                        val quick = readyAt > 0 && System.currentTimeMillis() - readyAt < 10_000
+                        if (readyAt > 0) {
+                            if (System.currentTimeMillis() - readyAt < 10_000) quickDrops++ else quickDrops = 0
+                        }
                         readyAt = 0
-                        if (quick) quickDrops++ else quickDrops = 0
                         val addrNow = g.device.address
                         closeGatt()
                         if (quickDrops >= 2) {
