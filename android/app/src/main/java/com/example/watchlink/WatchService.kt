@@ -117,6 +117,7 @@ class WatchService : Service() {
     private var ready = false
     private var linkUp = false      // соединение на уровне GATT установлено
     private var attemptId = 0       // номер попытки подключения (для таймеров)
+    private var failStreak = 0      // сколько попыток подряд не дали соединения
     private var mtuPayload = 20
     private var phoneBattery = ""
     private var nsCount = 0   // событий от ANCS (Notification Source)
@@ -169,7 +170,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v5 (одно подключение, таймаут 20 с)")
+        addLog("Версия приложения: v6 (автоперезапуск Bluetooth)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -215,6 +216,20 @@ class WatchService : Service() {
         } else {
             startScan()
         }
+    }
+
+    /** Несколько неудач подряд — на дешёвых часах застревает Bluetooth: выключаем и включаем его сами. */
+    private fun resetBluetooth() {
+        failStreak = 0
+        addLog("Перезапускаю Bluetooth на часах")
+        updateStatus("Перезапускаю Bluetooth…")
+        stopScan()
+        closeGatt()
+        try { adapter?.disable() } catch (_: Exception) {}
+        handler.postDelayed({
+            try { adapter?.enable() } catch (_: Exception) {}
+            handler.postDelayed({ begin() }, 6000)
+        }, 3000)
     }
 
     private fun startScan() {
@@ -270,13 +285,18 @@ class WatchService : Service() {
                     // небольшая пауза после остановки поиска — так надёжнее на этой прошивке
                     handler.postDelayed({
                         if (stopped || myAttempt != attemptId) return@postDelayed
-                        connect(result.device, false)
+                        // каждая вторая попытка — в режиме «ждать iPhone в фоне» (autoConnect):
+                        // на некоторых часах прямое подключение к iPhone не проходит, а такое проходит
+                        val auto = failStreak % 2 == 1
+                        if (auto) addLog("Пробую режим ожидания (autoConnect)")
+                        connect(result.device, auto)
                         // если за 20 секунд связи нет — не ждём системный таймаут, ищем заново
                         handler.postDelayed({
                             if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
-                                addLog("Нет соединения за 20 с — ищу заново")
+                                failStreak++
+                                addLog("Нет соединения за 20 с — ищу заново ($failStreak)")
                                 closeGatt("нет соединения")
-                                startScan()
+                                if (failStreak >= 4) resetBluetooth() else startScan()
                             }
                         }, 20_000)
                     }, 400)
@@ -376,6 +396,7 @@ class WatchService : Service() {
                    else "Разрыв: статус $st (8=таймаут, 19=iPhone, 22=часы, 133=ошибка)")
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 linkUp = true
+                failStreak = 0
                 updateStatus("Подключено, настраиваю…")
                 handler.postDelayed({
                     if (gatt === g) {
