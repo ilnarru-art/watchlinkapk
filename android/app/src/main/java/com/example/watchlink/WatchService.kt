@@ -172,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v9 (пара создаётся при подключении)")
+        addLog("Версия приложения: v10 (как в рабочей версии 21–22 декабря)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -205,16 +205,16 @@ class WatchService : Service() {
         if (addr != null) {
             updateStatus("Подключаюсь к iPhone…")
             val myAttempt = ++attemptId
-            connect(ad.getRemoteDevice(addr), false)
+            connect(ad.getRemoteDevice(addr), true)
             // iPhone периодически меняет свой Bluetooth-адрес, и сохранённый может устареть.
-            // Если за 10 секунд связи нет — не ждём вечно, а ищем iPhone по рекламе заново.
+            // Если за 45 секунд связи нет — не ждём вечно, а ищем iPhone по рекламе заново.
             handler.postDelayed({
                 if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
                     addLog("Сохранённый адрес не отвечает — ищу iPhone заново")
                     closeGatt("адрес не отвечает")
                     startScan()
                 }
-            }, 10_000)
+            }, 45_000)
         } else {
             startScan()
         }
@@ -296,24 +296,16 @@ class WatchService : Service() {
                     prefs.edit().putString("addr", result.device.address).apply()
                     addLog("Найден iPhone ${result.device.address}")
                     val myAttempt = ++attemptId
-                    // небольшая пауза после остановки поиска — так надёжнее на этой прошивке
+                    connect(result.device, false)
+                    // если за 40 секунд связи нет — ищем заново
                     handler.postDelayed({
-                        if (stopped || myAttempt != attemptId) return@postDelayed
-                        // каждая вторая попытка — в режиме «ждать iPhone в фоне» (autoConnect):
-                        // на некоторых часах прямое подключение к iPhone не проходит, а такое проходит
-                        val auto = failStreak % 2 == 1
-                        if (auto) addLog("Пробую режим ожидания (autoConnect)")
-                        connect(result.device, auto)
-                        // если за 20 секунд связи нет — не ждём системный таймаут, ищем заново
-                        handler.postDelayed({
-                            if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
-                                failStreak++
-                                addLog("Нет соединения за 20 с — ищу заново ($failStreak)")
-                                closeGatt("нет соединения")
-                                if (failStreak >= 4) resetBluetooth() else startScan()
-                            }
-                        }, 20_000)
-                    }, 400)
+                        if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
+                            failStreak++
+                            addLog("Нет соединения за 40 с — ищу заново ($failStreak)")
+                            closeGatt("нет соединения")
+                            if (failStreak >= 3) resetBluetooth() else startScan()
+                        }
+                    }, 40_000)
                 }
             }
         }
@@ -352,11 +344,8 @@ class WatchService : Service() {
         // Новое подключение — не раньше чем через ~1,2 с после закрытия старого: иначе Bluetooth
         // «склеивает» их, и связь через секунду рвётся с кодом 22.
         val token = ++connectToken
-        val wait = (1200 - (System.currentTimeMillis() - lastCloseAt)).coerceIn(0L, 1200L)
-        handler.postDelayed({
-            if (stopped || token != connectToken) return@postDelayed
-            gatt = device.connectGatt(this, auto, gattCallback, BluetoothDevice.TRANSPORT_LE)
-        }, wait)
+        if (stopped || token != connectToken) return
+        gatt = device.connectGatt(this, auto, gattCallback, BluetoothDevice.TRANSPORT_LE)
     }
 
     private var connectToken = 0
@@ -374,8 +363,7 @@ class WatchService : Service() {
         connectToken++ // отменяет отложенное подключение, если оно ещё не началось
         gatt?.let { old ->
             try { old.disconnect() } catch (_: Exception) {}
-            // close() сразу после disconnect() оставляет связь «в подвешенном состоянии» — закрываем чуть позже
-            handler.postDelayed({ try { old.close() } catch (_: Exception) {} }, 700)
+            try { old.close() } catch (_: Exception) {}
             lastCloseAt = System.currentTimeMillis()
         }
         gatt = null
@@ -439,34 +427,18 @@ class WatchService : Service() {
             if (newState == BluetoothProfile.STATE_CONNECTED) {
                 handler.post { if (gatt === g) { linkUp = true; failStreak = 0 } }
                 updateStatus("Подключено, настраиваю…")
-                val bs = g.device.bondState
-                handler.post { if (gatt === g) addLog("Пара: ${bondText(bs)}") }
-                if (bs == BluetoothDevice.BOND_NONE) {
-                    // Пары нет — создаём её сами, не дожидаясь ошибки доступа. На iPhone появится окно «Сопрячь».
-                    handler.postDelayed({
-                        if (gatt === g) {
-                            updateStatus("Подтвердите сопряжение на iPhone (кнопка «Сопрячь»)")
-                            addLog("Создаю пару — подтвердите на iPhone")
-                            g.device.createBond()
+                handler.post { if (gatt === g) addLog("Пара: ${bondText(g.device.bondState)}") }
+                handler.postDelayed({
+                    if (gatt === g) {
+                        discoveryStarted = false
+                        if (g.requestMtu(185)) {
+                            // некоторые прошивки не отвечают на requestMtu — не ждём вечно
+                            handler.postDelayed({ startDiscovery(g) }, 2500)
+                        } else {
+                            startDiscovery(g)
                         }
-                    }, 500)
-                    // если пара так и не создалась — всё равно пробуем читать службы
-                    handler.postDelayed({
-                        if (gatt === g && !discoveryStarted) startDiscovery(g)
-                    }, 20_000)
-                } else {
-                    handler.postDelayed({
-                        if (gatt === g) {
-                            discoveryStarted = false
-                            if (g.requestMtu(185)) {
-                                // некоторые прошивки не отвечают на requestMtu — не ждём вечно
-                                handler.postDelayed({ startDiscovery(g) }, 2500)
-                            } else {
-                                startDiscovery(g)
-                            }
-                        }
-                    }, 600)
-                }
+                    }
+                }, 600)
             } else if (newState == BluetoothProfile.STATE_DISCONNECTED) {
                 handler.post {
                     if (gatt === g) {
@@ -479,7 +451,7 @@ class WatchService : Service() {
                         readyAt = 0
                         val addrNow = g.device.address
                         closeGatt()
-                        if (quickDrops >= 2) {
+                        if (quickDrops >= 100) { // автосброс пары отключён: гипотеза не подтвердилась
                             quickDrops = 0
                             resetPair(addrNow)
                             return@post
