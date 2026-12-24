@@ -172,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v12 (подключение как в первых сборках)")
+        addLog("Версия приложения: v13 (подключение как в рабочем APK от 22 декабря)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -249,15 +249,6 @@ class WatchService : Service() {
         updateStatus("Ищу iPhone… (откройте WatchLink на iPhone)")
         scanner.startScan(null, ScanSettings.Builder()
             .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), scanCallback)
-        // Не сканируем бесконечно (это быстро садит батарею): через 40 с пауза и новая попытка
-        val myAttempt = ++attemptId
-        handler.postDelayed({
-            if (!stopped && scanning && myAttempt == attemptId) {
-                stopScan()
-                updateStatus("iPhone не найден. Откройте WatchLink на iPhone — повторяю…")
-                handler.postDelayed({ begin() }, 8000)
-            }
-        }, 40_000)
     }
 
     private fun stopScan() {
