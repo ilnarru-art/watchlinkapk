@@ -172,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v11 (как в первых сборках: без таймеров-сторожей)")
+        addLog("Версия приложения: v12 (подключение как в первых сборках)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -371,19 +371,11 @@ class WatchService : Service() {
     private val bondReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val dev = intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE) ?: return
-            val state = intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)
-            // iPhone меняет адрес, а после сопряжения система сообщает «настоящий» адрес — узнаём наш iPhone
-            // и по сохранённому адресу, и по текущему соединению, и по имени
-            val mine = dev.address == prefs.getString("addr", null) ||
-                dev.address == gatt?.device?.address || dev.name == "WatchLink"
-            addLog("Пара: ${bondText(state)} ${dev.address}" + (if (mine) "" else " (другое устройство)"))
-            if (!mine) return
-            when (state) {
+            if (dev.address != prefs.getString("addr", null)) return
+            when (intent.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE, BluetoothDevice.ERROR)) {
                 BluetoothDevice.BOND_BONDED -> {
                     addLog("Сопряжение выполнено")
-                    // после сопряжения запоминаем постоянный адрес iPhone — он не меняется
-                    prefs.edit().putString("addr", dev.address).apply()
-                    handler.postDelayed({ closeGatt("после сопряжения"); begin() }, 800)
+                    handler.postDelayed({ closeGatt(); begin() }, 800)
                 }
                 BluetoothDevice.BOND_NONE -> updateStatus("Сопряжение отклонено")
             }
