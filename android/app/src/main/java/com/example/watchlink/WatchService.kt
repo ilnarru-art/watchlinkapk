@@ -172,7 +172,7 @@ class WatchService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         stopped = false
-        addLog("Версия приложения: v10 (как в рабочей версии 21–22 декабря)")
+        addLog("Версия приложения: v11 (как в первых сборках: без таймеров-сторожей)")
         startForeground(1, fgNotification())
         adapter = (getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager).adapter
         begin()
@@ -204,17 +204,7 @@ class WatchService : Service() {
         val addr = prefs.getString("addr", null)
         if (addr != null) {
             updateStatus("Подключаюсь к iPhone…")
-            val myAttempt = ++attemptId
             connect(ad.getRemoteDevice(addr), true)
-            // iPhone периодически меняет свой Bluetooth-адрес, и сохранённый может устареть.
-            // Если за 45 секунд связи нет — не ждём вечно, а ищем iPhone по рекламе заново.
-            handler.postDelayed({
-                if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
-                    addLog("Сохранённый адрес не отвечает — ищу iPhone заново")
-                    closeGatt("адрес не отвечает")
-                    startScan()
-                }
-            }, 45_000)
         } else {
             startScan()
         }
@@ -287,7 +277,7 @@ class WatchService : Service() {
                 addLog("Вижу: ${name ?: "без имени"} ${result.device.address}")
                 updateStatus("Ищу iPhone… устройств рядом: ${seenDevices.size}")
             }
-            if (isAncsSolicitation(result.scanRecord?.bytes) || name == "WatchLink") {
+            if (isAncsSolicitation(result.scanRecord?.bytes)) {
                 handler.post {
                     // Реклама приходит много раз подряд — подключаемся только по первому результату,
                     // иначе второе подключение обрывает первое и всё заканчивается ошибкой 133.
@@ -295,17 +285,7 @@ class WatchService : Service() {
                     stopScan()
                     prefs.edit().putString("addr", result.device.address).apply()
                     addLog("Найден iPhone ${result.device.address}")
-                    val myAttempt = ++attemptId
                     connect(result.device, false)
-                    // если за 40 секунд связи нет — ищем заново
-                    handler.postDelayed({
-                        if (!stopped && myAttempt == attemptId && !linkUp && !scanning) {
-                            failStreak++
-                            addLog("Нет соединения за 40 с — ищу заново ($failStreak)")
-                            closeGatt("нет соединения")
-                            if (failStreak >= 3) resetBluetooth() else startScan()
-                        }
-                    }, 40_000)
                 }
             }
         }
